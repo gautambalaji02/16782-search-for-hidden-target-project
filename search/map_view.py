@@ -28,10 +28,10 @@ import cv2
 import numpy as np
 
 from search import config as C
-from search.coverage import POSSIBLE, SEEN, SOLID
+from search.coverage import OUTSIDE, POSSIBLE, SEEN, SOLID
 
 WINDOW = "coverage map  (t: true target, q: quit)"
-CELL_BGR = {POSSIBLE: (60, 190, 250), SEEN: (238, 238, 238), SOLID: (150, 150, 150)}
+CELL_BGR = {POSSIBLE: (60, 190, 250), SEEN: (238, 238, 238), SOLID: (150, 150, 150), OUTSIDE: None}
 
 
 def _rect_corners(center, half, yaw):
@@ -54,10 +54,14 @@ class MapView:
         self.target_xy = np.array(info.target_xy)        # display only, toggled with 't'
         self.show_truth, self.quit = show_truth, False
 
-        m = C.MAP_MARGIN
-        self.xmin, self.xmax = C.SEARCH_REGION["x"][0] - m, C.SEARCH_REGION["x"][1] + m
-        self.ymin, self.ymax = C.SEARCH_REGION["y"][0] - m, C.SEARCH_REGION["y"][1] + m
-        self.s = C.MAP_PX_PER_M
+        self.ws = info.workspace
+        if self.ws.name == "standard":                   # original framing
+            m = C.MAP_MARGIN
+            self.xmin, self.xmax = C.SEARCH_REGION["x"][0] - m, C.SEARCH_REGION["x"][1] + m
+            self.ymin, self.ymax = C.SEARCH_REGION["y"][0] - m, C.SEARCH_REGION["y"][1] + m
+        else:
+            self.xmin, self.xmax, self.ymin, self.ymax = self.ws.drawing_extent(0.08)
+        self.s = self.ws.map_px_per_m
         self.h = int((self.xmax - self.xmin) * self.s)
         self.w = int((self.ymax - self.ymin) * self.s)
         self.trail = []
@@ -82,7 +86,7 @@ class MapView:
         self.task = option
 
     def _draw_parking(self, img, data):
-        for spot in C.PARK_SPOTS:
+        for spot in self.ws.park_spots:
             cv2.polylines(img, [self.px(_rect_corners(np.array(spot), np.full(2, C.COVER_HALF), 0.0))], True,
                           (185, 185, 185), 1)
         if self.task is not None:
@@ -117,6 +121,8 @@ class MapView:
         half = np.array([g.cell, g.cell]) / 2
         for i in range(g.nx):                            # cells
             for j in range(g.ny):
+                if CELL_BGR[g.state[i, j]] is None:
+                    continue
                 c = g.centers[i, j]
                 tl, br = self.px(c + [half[0], half[1]])[0], self.px(c - [half[0], half[1]])[0]
                 cv2.rectangle(img, tuple(tl), tuple(br), CELL_BGR[g.state[i, j]], -1)
@@ -148,8 +154,7 @@ class MapView:
                 cv2.polylines(img, [self.px(np.array(self.trail))], False, (160, 60, 160), 1)
             cv2.circle(img, tuple(self.px(obs.cam_pos[:2])[0]), 5, (160, 60, 160), -1)
 
-        cv2.rectangle(img, tuple(self.px([C.SEARCH_REGION["x"][1], C.SEARCH_REGION["y"][1]])[0]),
-                      tuple(self.px([C.SEARCH_REGION["x"][0], C.SEARCH_REGION["y"][0]])[0]), (0, 0, 0), 1)
+        cv2.polylines(img, [self.px(self.ws.outline())], True, (0, 0, 0), 1)
 
         text = [f"possible {g.n_possible}/{g.n_start}   ruled out {100 * g.fraction_ruled_out:.0f}%"]
         if obs is not None:

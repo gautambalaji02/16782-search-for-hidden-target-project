@@ -7,10 +7,11 @@ Starts from scenes/table_scene.xml (robot + table), removes its demo objects and
   * one target          (4 cm cube, free joint), under a random cover or in the open
 
 How a layout is drawn:
-  1. Covers, then obstacles, are placed by rejection sampling inside SEARCH_REGION.
+  1. Covers, then obstacles, are placed by rejection sampling inside the workspace's
+     search region (workspace.py; "standard" is the original SEARCH_REGION rectangle).
      Each object is treated as a circle (its footprint's circumscribed circle) and
      circles must be MIN_GAP apart, so any yaw is safe. Cover centres must also be
-     within COVER_MAX_REACH of the base so the arm can grasp the rod.
+     within the workspace's cover_max_reach of the base so the arm can grasp the rod.
   2. The target goes under a chosen cover (small offset from its centre) or on free table.
   3. The model is compiled and the start pose (START_KEY) is checked for arm/object
      contact; if it collides, a new layout is drawn (same RNG, so still deterministic).
@@ -27,18 +28,23 @@ How a layout is drawn:
 The robot stays first in qpos (it comes from the <include> in the base scene). Object
 free joints follow in the order: covers, then target. Use model.joint(name).qposadr.
 
+Scene parameters (counts, obstacle sizes, workspace) are grouped in SceneParams, so a
+scene is fully described by (seed, SceneParams): the evaluation suite stores exactly that.
+
 Usage (from the repository root):
   python -m search.scene_gen --seed 3                 # print layout, open the viewer
+  python -m search.scene_gen --seed 3 --workspace wide --obstacles 6
   python -m search.scene_gen --seed 3 --no-view --save /tmp/scene3.xml
 """
 import argparse
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 import mujoco
 import mujoco.viewer
 import numpy as np
 
 from search import config as C
+from search import workspace as W
 
 
 # ---------------------------------------------------------------- layout (pure geometry)
@@ -68,8 +74,34 @@ class Obstacle:
 
 
 @dataclass
+class SceneParams:
+    """Everything (besides the seed) that defines a random scene."""
+    n_covers: int = C.N_COVERS
+    n_obstacles: int = C.N_OBSTACLES
+    p_covered: float = C.P_TARGET_COVERED
+    obstacle_height: tuple = C.OBSTACLE_HEIGHT       # (min, max) full height, m
+    obstacle_half_xy: tuple = C.OBSTACLE_HALF_XY     # (min, max) half-width of each side, m
+    min_gap: float = C.MIN_GAP
+    workspace: str = "standard"
+    hide_open_target: bool = C.HIDE_OPEN_TARGET
+
+    def to_dict(self):
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d):
+        d = dict(d)
+        for k in ("obstacle_height", "obstacle_half_xy"):
+            if k in d:
+                d[k] = tuple(d[k])
+        return cls(**d)
+
+
+@dataclass
 class SceneInfo:
     seed: int
+    workspace: W.Workspace = W.STANDARD
+    params: SceneParams = None
     covers: list = field(default_factory=list)
     obstacles: list = field(default_factory=list)
     target_xy: np.ndarray = None
@@ -77,7 +109,7 @@ class SceneInfo:
     target_cover: str = None            # name of the cover hiding the target, or None
 
     def summary(self):
-        lines = [f"seed {self.seed}"]
+        lines = [f"seed {self.seed}  workspace {self.workspace.name}"]
         for c in self.covers:
             lines.append(f"  {c.name:10s} xy=({c.xy[0]:.3f}, {c.xy[1]:+.3f})  yaw={np.degrees(c.yaw):6.1f} deg")
         for o in self.obstacles:
@@ -92,11 +124,13 @@ COVER_RADIUS = C.COVER_HALF * np.sqrt(2)
 TARGET_RADIUS = C.TARGET_HALF * np.sqrt(2)
 
 
-def _sample_point(rng, radius, placed, gap, max_reach=None):
-    """Point in SEARCH_REGION whose circle (radius) keeps `gap` from every placed (xy, r)."""
-    (x0, x1), (y0, y1) = C.SEARCH_REGION["x"], C.SEARCH_REGION["y"]
+def _sample_point(rng, ws, radius, placed, gap, max_reach=None):
+    """Point whose circle (radius) lies inside the workspace region and keeps `gap` from every placed (xy, r)."""
+    (x0, x1), (y0, y1) = ws.region_x, ws.region_y
     for _ in range(C.MAX_PLACEMENT_TRIES):
         p = np.array([rng.uniform(x0 + radius, x1 - radius), rng.uniform(y0 + radius, y1 - radius)])
+        if not ws.contains(p, radius):
+            continue
         if max_reach is not None and np.linalg.norm(p) > max_reach:
             continue
         if all(np.linalg.norm(p - q) >= radius + r + gap for q, r in placed):
@@ -104,34 +138,35 @@ def _sample_point(rng, radius, placed, gap, max_reach=None):
     return None
 
 
-def _sample_layout(rng, seed, n_covers, n_obstacles, p_covered):
+def _sample_layout(rng, seed, params, ws):
     """One random layout, or None if the objects did not fit."""
-    info, placed = SceneInfo(seed=seed), []          # placed: (xy, radius) of every footprint
+    info, placed = SceneInfo(seed=seed, workspace=ws, params=params), []   # placed: (xy, radius) of footprints
+    gap = params.min_gap
 
-    for i in range(n_covers):
-        xy = _sample_point(rng, COVER_RADIUS, placed, C.MIN_GAP, C.COVER_MAX_REACH)
+    for i in range(params.n_covers):
+        xy = _sample_point(rng, ws, COVER_RADIUS, placed, gap, ws.cover_max_reach)
         if xy is None:
             return None
         info.covers.append(Cover(f"cover{i}", xy, rng.uniform(0, np.pi)))
         placed.append((xy, COVER_RADIUS))
 
-    for i in range(n_obstacles):
-        half = tuple(rng.uniform(*C.OBSTACLE_HALF_XY, size=2))
+    for i in range(params.n_obstacles):
+        half = tuple(rng.uniform(*params.obstacle_half_xy, size=2))
         r = float(np.hypot(*half))
-        xy = _sample_point(rng, r, placed, C.MIN_GAP)
+        xy = _sample_point(rng, ws, r, placed, gap)
         if xy is None:
             return None
         info.obstacles.append(Obstacle(f"obstacle{i}", xy, rng.uniform(0, np.pi), half,
-                                       rng.uniform(*C.OBSTACLE_HEIGHT)))
+                                       rng.uniform(*params.obstacle_height)))
         placed.append((xy, r))
 
     info.target_yaw = rng.uniform(0, np.pi / 2)
-    if info.covers and rng.random() < p_covered:
+    if info.covers and rng.random() < params.p_covered:
         cover = info.covers[rng.integers(len(info.covers))]
         info.target_cover = cover.name
         info.target_xy = cover.xy + rng.uniform(-C.TARGET_UNDER_COVER_OFFSET, C.TARGET_UNDER_COVER_OFFSET, 2)
     else:
-        info.target_xy = _sample_point(rng, TARGET_RADIUS, placed, gap=0.01)
+        info.target_xy = _sample_point(rng, ws, TARGET_RADIUS, placed, gap=0.01)
         if info.target_xy is None:
             return None
     return info
@@ -192,10 +227,25 @@ def _add_target(spec, info):
                   rgba=list(C.TARGET_RGBA), mass=0.05)
 
 
+def _resize_table(spec, ws):
+    """Table top of half-size ws.table_half centred at x = ws.table_center_x (legs moved to its corners)."""
+    hx, hy = ws.table_half
+    table = spec.body("table")
+    dx = ws.table_center_x - table.pos[0]              # geoms are in the table body's frame
+    top = spec.geom("table_top")
+    top.size = [hx, hy, top.size[2]]
+    top.pos = [dx, 0, top.pos[2]]
+    for k, (sx, sy) in enumerate(((1, 1), (1, -1), (-1, 1), (-1, -1)), start=1):
+        leg = spec.geom(f"leg_{k}")
+        leg.pos = [dx + sx * (hx - 0.04), sy * (hy - 0.04), leg.pos[2]]
+
+
 def build_spec(info):
     spec = mujoco.MjSpec.from_file(C.BASE_SCENE)
     for name in C.BASE_SCENE_OBJECTS:
         spec.delete(spec.body(name))
+    if info.workspace.table_half is not None:
+        _resize_table(spec, info.workspace)
     for cover in info.covers:            # covers before target: fixes the qpos order
         _add_cover(spec, cover)
     for obs in info.obstacles:
@@ -283,25 +333,34 @@ def _hide_target(model, info, rng):
         if not _target_visible(model, data, xy, info.target_yaw):
             info.target_xy = xy
             return True
-        xy = _sample_point(rng, TARGET_RADIUS, placed, gap=0.01)
+        xy = _sample_point(rng, info.workspace, TARGET_RADIUS, placed, gap=0.01)
         if xy is None:
             return False
     return False
 
 
-def make_scene(seed, n_covers=C.N_COVERS, n_obstacles=C.N_OBSTACLES, p_covered=C.P_TARGET_COVERED,
-               hide_open_target=C.HIDE_OPEN_TARGET, max_layouts=50):
-    """Compile a random scene. Returns (model, spec, info). Same seed -> same scene."""
+def make_scene(seed, n_covers=None, n_obstacles=None, p_covered=None, hide_open_target=None,
+               max_layouts=50, params=None):
+    """Compile a random scene. Returns (model, spec, info). Same (seed, params) -> same scene.
+
+    Pass a SceneParams as `params`; the individual keyword arguments override its fields
+    (they are kept so older calls like make_scene(seed, 3, 3, 0.5) still work)."""
+    params = SceneParams() if params is None else SceneParams.from_dict(params.to_dict())
+    for k, v in (("n_covers", n_covers), ("n_obstacles", n_obstacles), ("p_covered", p_covered),
+                 ("hide_open_target", hide_open_target)):
+        if v is not None:
+            setattr(params, k, v)
+    ws = W.get(params.workspace)
     rng = np.random.default_rng(seed)
     for _ in range(max_layouts):
-        info = _sample_layout(rng, seed, n_covers, n_obstacles, p_covered)
+        info = _sample_layout(rng, seed, params, ws)
         if info is None:
             continue
         spec = build_spec(info)
         model = spec.compile()
         if _start_pose_collides(model):
             continue
-        if hide_open_target and info.target_cover is None:
+        if params.hide_open_target and info.target_cover is None:
             start_xy = info.target_xy.copy()
             if not _hide_target(model, info, rng):
                 continue
@@ -319,13 +378,15 @@ def main():
     ap.add_argument("--covers", type=int, default=C.N_COVERS)
     ap.add_argument("--obstacles", type=int, default=C.N_OBSTACLES)
     ap.add_argument("--p-covered", type=float, default=C.P_TARGET_COVERED)
+    ap.add_argument("--workspace", choices=sorted(W.WORKSPACES), default="standard")
     ap.add_argument("--show-open-target", action="store_true", help="allow an open target visible from the start")
     ap.add_argument("--save", metavar="XML", help="write the generated scene as MJCF")
     ap.add_argument("--no-view", action="store_true")
     args = ap.parse_args()
 
-    model, spec, info = make_scene(args.seed, args.covers, args.obstacles, args.p_covered,
-                                   hide_open_target=not args.show_open_target)
+    params = SceneParams(n_covers=args.covers, n_obstacles=args.obstacles, p_covered=args.p_covered,
+                         workspace=args.workspace, hide_open_target=not args.show_open_target)
+    model, spec, info = make_scene(args.seed, params=params)
     print(info.summary())
     if args.save:
         with open(args.save, "w") as f:

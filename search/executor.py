@@ -44,6 +44,7 @@ class Executor:
         self.kp = model.actuator_gainprm[self.arm_act, 0]
         self.kv = -model.actuator_biasprm[self.arm_act, 2]
         self.grip_act = model.actuator("g_fingers_actuator").id
+        self.all_collisions = set()          # every invalid contact seen by any motion (for evaluation)
 
     def _command(self, q_d, qdot_d):
         """Position command with velocity and gravity/Coriolis feedforward."""
@@ -124,6 +125,7 @@ class Executor:
 
     def _result(self, stopped, t0, goal, collisions, oob):
         d = self.data
+        self.all_collisions.update(collisions)
         return ExecResult(completed=not stopped, stopped_by_callback=stopped, sim_time=d.time - t0,
                           final_error=float(np.abs(self.robot.q_of(d) - goal).max()),
                           collisions=collisions, out_of_bounds_steps=oob)

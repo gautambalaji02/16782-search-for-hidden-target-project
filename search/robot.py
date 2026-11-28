@@ -47,7 +47,7 @@ def look_axis(cam_pos, point):
 
 
 class Robot:
-    def __init__(self, model, camera="wrist_rgb", ignore_bodies=("target",)):
+    def __init__(self, model, camera="wrist_rgb", ignore_bodies=("target",), ee_bounds=None):
         m = self.model = copy.deepcopy(model)            # planner's copy (collision margins below)
         self.data = mujoco.MjData(m)                     # scratch, planner only
 
@@ -83,8 +83,9 @@ class Robot:
         self.held = None                                 # (qposadr, rel_pos, rel_quat) of a held cover
         m.geom_margin[self.robot_geom] = C.COLLISION_MARGIN
 
-        self.bmin = np.array([C.EE_BOUNDS[k][0] for k in "xyz"])
-        self.bmax = np.array([C.EE_BOUNDS[k][1] for k in "xyz"])
+        b = C.EE_BOUNDS if ee_bounds is None else ee_bounds   # workspace.ee_bounds for non-standard scenes
+        self.bmin = np.array([b[k][0] for k in "xyz"])
+        self.bmax = np.array([b[k][1] for k in "xyz"])
 
     # ------------------------------------------------------------ state
 

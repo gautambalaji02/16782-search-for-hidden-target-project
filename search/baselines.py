@@ -25,7 +25,8 @@ class RandomViewPlanner:
         for _ in range(self.tries):
             if len(cand) == 0:
                 break
-            q = random_view(self.robot, q_now, self.rng, look_at=cand_xy[self.rng.integers(len(cand))])
+            q = random_view(self.robot, q_now, self.rng, look_at=cand_xy[self.rng.integers(len(cand))],
+                            workspace=self.grid.workspace)
             if q is not None and self.robot.edge_valid(q_now, q):
                 return Plan(path=[np.asarray(q_now, float), q], predicted_cells=np.array([], int),
                             n_nodes=2, plan_time=time.perf_counter() - t0)

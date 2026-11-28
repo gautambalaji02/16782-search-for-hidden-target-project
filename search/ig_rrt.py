@@ -77,7 +77,7 @@ class InfoGainRRT:
             if len(nodes) > C.IG_NODES or len(cand) == 0:
                 break
             look = cand_xy[self.rng.integers(len(cand))]
-            q = random_view(robot, q_root, self.rng, look_at=look)
+            q = random_view(robot, q_root, self.rng, look_at=look, workspace=grid.workspace)
             if q is None:
                 continue
             parent = self._best_parent(nodes, q)

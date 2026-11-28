@@ -43,6 +43,7 @@ class CoverTaskPlanner:
     def __init__(self, grid, manipulator, info):
         self.grid, self.manip = grid, manipulator
         self.covers = [c.name for c in info.covers]
+        self.park_spots = list(info.workspace.park_spots)
         self.moved = set()                              # covers already parked
 
     def revealed_cells(self, world, cover):
@@ -57,7 +58,7 @@ class CoverTaskPlanner:
 
     def free_spots(self, world):
         centres = np.array([world.body(c).xpos[:2] for c in self.covers])
-        return [s for s in C.PARK_SPOTS if np.linalg.norm(centres - s, axis=1).min() >= C.PARK_CLEARANCE]
+        return [s for s in self.park_spots if np.linalg.norm(centres - s, axis=1).min() >= C.PARK_CLEARANCE]
 
     def options(self, world, q_now):
         """Feasible Move(cover, spot) options, best score first."""

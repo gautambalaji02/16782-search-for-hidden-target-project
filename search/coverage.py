@@ -1,4 +1,4 @@
-"""Coverage grid over SEARCH_REGION: the search's belief about where the target can be.
+"""Coverage grid over the workspace's search region: the belief about where the target can be.
 
 Each cell (CELL_SIZE square) is a hypothesis "the target's centre is in this cell".
 With a uniform prior and a perfect detector the belief is just one state per cell:
@@ -12,6 +12,8 @@ With a uniform prior and a perfect detector the belief is just one state per cel
               - cover:    centre inside the outer footprint grown by TARGET_HALF but
                           outside the interior shrunk by TARGET_HALF        -> impossible
             So under each cover only a small central patch stays POSSIBLE.
+  OUTSIDE   not part of the search region (the grid is the region's bounding box; for a
+            sector-shaped workspace the corners are outside). Never searched, never counted.
 
 SOLID is computed once from the initial poses: the target never moves, so a cell that
 was impossible at the start stays impossible after a cover is moved away.
@@ -21,7 +23,7 @@ import numpy as np
 
 from search import config as C
 
-SEEN, POSSIBLE, SOLID = 0, 1, 2
+SEEN, POSSIBLE, SOLID, OUTSIDE = 0, 1, 2, 3
 
 
 def _local(xy, center, yaw):
@@ -32,26 +34,31 @@ def _local(xy, center, yaw):
 
 
 class CoverageGrid:
-    def __init__(self, obstacles, covers, cell=C.CELL_SIZE):
-        """obstacles / covers: lists from SceneInfo (poses are known; the target is NOT passed in)."""
-        (x0, x1), (y0, y1) = C.SEARCH_REGION["x"], C.SEARCH_REGION["y"]
+    def __init__(self, obstacles, covers, cell=C.CELL_SIZE, workspace=None):
+        """obstacles / covers: lists from SceneInfo (poses are known; the target is NOT passed in).
+        workspace: workspace.Workspace (default: the standard rectangle)."""
+        from search.workspace import STANDARD
+        ws = self.workspace = workspace or STANDARD
+        (x0, x1), (y0, y1) = ws.region_x, ws.region_y
         self.cell, self.x0, self.y0 = cell, x0, y0
         self.nx, self.ny = int(np.ceil((x1 - x0) / cell)), int(np.ceil((y1 - y0) / cell))
         xc = x0 + (np.arange(self.nx) + 0.5) * cell
         yc = y0 + (np.arange(self.ny) + 0.5) * cell
         self.centers = np.stack(np.meshgrid(xc, yc, indexing="ij"), -1)      # (nx, ny, 2)
         self.state = np.full((self.nx, self.ny), POSSIBLE, np.uint8)
+        self.state[~ws.contains(self.centers)] = OUTSIDE
 
         th = C.TARGET_HALF
         for o in obstacles:
             p = np.abs(_local(self.centers, o.xy, o.yaw))
-            self.state[(p[..., 0] < o.half_xy[0] + th) & (p[..., 1] < o.half_xy[1] + th)] = SOLID
+            hit = (p[..., 0] < o.half_xy[0] + th) & (p[..., 1] < o.half_xy[1] + th)
+            self.state[hit & (self.state != OUTSIDE)] = SOLID
         outer, inner = C.COVER_HALF + th, (C.COVER_HALF - 2 * C.COVER_WALL) - th
         for cv in covers:
             p = np.abs(_local(self.centers, cv.xy, cv.yaw))
             in_outer = (p[..., 0] < outer) & (p[..., 1] < outer)
             in_inner = (p[..., 0] <= inner) & (p[..., 1] <= inner)
-            self.state[in_outer & ~in_inner] = SOLID
+            self.state[in_outer & ~in_inner & (self.state != OUTSIDE)] = SOLID
 
         self.n_start = self.n_possible                   # possible cells before any observation
 
