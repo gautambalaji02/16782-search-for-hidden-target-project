@@ -1,0 +1,24 @@
+<!-- Open-bottom box that can hide the target: 12 x 12 cm, 7 cm tall, 4 mm walls.
+     Body origin at the box centre (mid-height). Sizes must match config.COVER_*.
+     Each box is listed twice: group 0 = collision (not drawn), group 1 = visual. -->
+<mujoco model="search_cover">
+  <worldbody>
+    <body>
+      <body name="object">
+        <geom name="top_c"  type="box" size="0.06  0.06  0.002" pos="0 0 0.033"     group="0" rgba="0 0 0 0" density="300"/>
+        <geom name="px_c"   type="box" size="0.002 0.06  0.035" pos="0.058 0 0"     group="0" rgba="0 0 0 0" density="300"/>
+        <geom name="nx_c"   type="box" size="0.002 0.06  0.035" pos="-0.058 0 0"    group="0" rgba="0 0 0 0" density="300"/>
+        <geom name="py_c"   type="box" size="0.056 0.002 0.035" pos="0 0.058 0"     group="0" rgba="0 0 0 0" density="300"/>
+        <geom name="ny_c"   type="box" size="0.056 0.002 0.035" pos="0 -0.058 0"    group="0" rgba="0 0 0 0" density="300"/>
+        <geom name="top_v"  type="box" size="0.06  0.06  0.002" pos="0 0 0.033"     group="1" contype="0" conaffinity="0" rgba="0.50 0.38 0.25 1"/>
+        <geom name="px_v"   type="box" size="0.002 0.06  0.035" pos="0.058 0 0"     group="1" contype="0" conaffinity="0" rgba="0.45 0.34 0.22 1"/>
+        <geom name="nx_v"   type="box" size="0.002 0.06  0.035" pos="-0.058 0 0"    group="1" contype="0" conaffinity="0" rgba="0.45 0.34 0.22 1"/>
+        <geom name="py_v"   type="box" size="0.056 0.002 0.035" pos="0 0.058 0"     group="1" contype="0" conaffinity="0" rgba="0.45 0.34 0.22 1"/>
+        <geom name="ny_v"   type="box" size="0.056 0.002 0.035" pos="0 -0.058 0"    group="1" contype="0" conaffinity="0" rgba="0.45 0.34 0.22 1"/>
+      </body>
+      <site rgba="0 0 0 0" size="0.005" pos="0 0 -0.035" name="bottom_site"/>
+      <site rgba="0 0 0 0" size="0.005" pos="0 0 0.035" name="top_site"/>
+      <site rgba="0 0 0 0" size="0.005" pos="0.06 0.06 0" name="horizontal_radius_site"/>
+    </body>
+  </worldbody>
+</mujoco>
