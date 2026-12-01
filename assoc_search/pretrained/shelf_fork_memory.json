@@ -1,0 +1,67 @@
+{
+ "finds": [
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "alphabet_soup",
+   "credit": 1.0,
+   "seed": 200
+  },
+  {
+   "target": "fork",
+   "relation": "other",
+   "anchor": null,
+   "credit": 1.0,
+   "seed": 201
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "akita_black_bowl",
+   "credit": 1.0,
+   "seed": 202
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "screw_bin",
+   "credit": 1.0,
+   "seed": 203
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "orange_juice",
+   "credit": 1.0,
+   "seed": 204
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "screw_bin",
+   "credit": 1.0,
+   "seed": 205
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "screw_bin",
+   "credit": 1.0,
+   "seed": 206
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "akita_black_bowl",
+   "credit": 1.0,
+   "seed": 207
+  },
+  {
+   "target": "fork",
+   "relation": "other",
+   "anchor": null,
+   "credit": 1.0,
+   "seed": 208
+  }
+ ]
+}
