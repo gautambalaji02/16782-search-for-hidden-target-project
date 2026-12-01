@@ -50,6 +50,7 @@ class SearchEnv:
         self._layout = None                       # scene.Layout of the last reset (ground truth)
         self._footprints = None                   # name -> scene.Footprint, measured at the last reset
         self._held = None                         # (name, T_grip_obj) while an object is attached
+        self._viewer = None                       # live window (config.LIVE_VIEW)
 
     def _build(self):
         """(Re)build the LIBERO scene for the current target (C.TARGET): the target is one of its objects."""
@@ -79,6 +80,7 @@ class SearchEnv:
             self._build()
         np.random.seed(seed)                      # LIBERO's own placement and robot init noise
         self._env.reset()
+        self._set_cameras(False)                  # reset may rebuild the observables; render only in _observe()
         sim = self._env.sim
         rng = np.random.default_rng(seed)
 
@@ -89,7 +91,7 @@ class SearchEnv:
         self._layout = scene.sample_layout(fps, rng)
         self._footprints = fps
 
-        for name, (xy, yaw) in self._layout.poses.items():
+        def place(name, xy, yaw):
             q_pre = np.zeros(4)
             mujoco.mju_mat2Quat(q_pre, pre[name].flatten())
             q = _qmul(q_pre, base_quat[name])
@@ -98,7 +100,24 @@ class SearchEnv:
             floor = C.TABLE_Z + (fps[base].z_high - fps[base].z_low if base else 0.0)
             z = floor - fps[name].z_low + 0.002
             self._set_free_joint(name, [xy[0], xy[1], z], q)
+
+        for name, (xy, yaw) in self._layout.poses.items():
+            place(name, xy, yaw)
         sim.forward()
+
+        if C.PLACEMENT == "semantic":                 # the target must not be visible from the start pose
+            tid, visible = scene.target_id(), {}
+            for _ in range(C.START_HIDDEN_TRIES):
+                if not self._target_detectable():
+                    break
+                key = (self._layout.relation, self._layout.hider)
+                visible[key] = visible.get(key, 0) + 1
+                new = scene.place_target_semantic(self._layout, fps, rng, exclude={k for k, n in visible.items() if n >= 3})
+                if new is None:
+                    break
+                self._layout = new
+                place(tid, *new.poses[tid])
+                sim.forward()
 
         state = None
         for _ in range(C.SETTLE_STEPS):
@@ -106,6 +125,18 @@ class SearchEnv:
         if C.GRASP_MODE == "suction":
             self._suction_look()
         return state
+
+    def _live_sync(self):
+        """Show the sim in a MuJoCo viewer window (opened on first use, reopened if the scene was rebuilt)."""
+        sim = self._env.env.sim
+        m, d = sim.model._model, sim.data._data
+        if self._viewer is None or self._viewer_model is not m or not self._viewer.is_running():
+            import mujoco.viewer
+            if self._viewer is not None:
+                self._viewer.close()
+            self._viewer = mujoco.viewer.launch_passive(m, d, show_left_ui=False, show_right_ui=False)
+            self._viewer_model = m
+        self._viewer.sync()
 
     def step(self, action):
         """Apply one 7-D action. Returns robot state only (joint, end-effector and gripper observations).
@@ -117,6 +148,8 @@ class SearchEnv:
             physical[-1] = 1.0                    # fingers always closed: they form the suction tool's tip
         obs, _, _, _ = self._env.step(physical)
         self._update_grasp(action[-1])
+        if C.LIVE_VIEW:
+            self._live_sync()
         state = {k: v for k, v in obs.items()
                  if k.startswith("robot0_") and not k.endswith(("_image", "_depth", _SEG_KEY))}
         state["grasped"] = self._held is not None
@@ -205,6 +238,11 @@ class SearchEnv:
         return _pose(d.xpos[b], d.xmat[b].reshape(3, 3))
 
     @property
+    def sense_range(self):
+        """Distance (m) within which the wrist camera certifies the target's absence (None: unlimited). Sensor spec."""
+        return C.SENSE_RANGE
+
+    @property
     def held_object(self):
         """Name of the object attached to the gripper, or None."""
         return self._held[0] if self._held else None
@@ -269,12 +307,16 @@ class SearchEnv:
         ids, counts = np.unique(seg, return_counts=True)
         dets = [{"id": names[i - 1], "category": self._category(names[i - 1]), "box": self.object_box(names[i - 1])}
                 for i, n in zip(ids, counts) if i > 0 and names[i - 1] in objs and n >= C.DETECT_PX]
+        tid = scene.target_id()
+        dets = [d for d in dets if d["id"] != tid or self._in_range(d["box"], T)]
 
         v, u = np.nonzero(seg == 0)                                # pixels on no object: table, floor, walls
         z = depth[v, u]
         rays = np.linalg.inv(K) @ np.stack([u, v, np.ones_like(u)]).astype(float)
         P = (T[:3, :3] @ (rays * z) + T[:3, 3:4]).T
         table = np.abs(P[:, 2] - C.TABLE_Z) < C.TABLE_POINT_TOL
+        if C.SENSE_RANGE is not None:
+            table &= np.linalg.norm(P - T[:3, 3], axis=1) <= C.SENSE_RANGE
         return {"rgb": rgb, "depth": depth, "K": K, "T_world_cam": T, "detections": dets, "table_xy": P[table, :2]}
 
     def get_collision_scene(self):
@@ -314,7 +356,37 @@ class SearchEnv:
     # ------------------------------------------------------------ helpers
 
     def _observe(self):
-        return self._env.env._get_observations(force_update=True)
+        """Render the cameras now. Between calls they are switched off, so step() does physics only
+        (LIBERO otherwise renders every camera on every step, ~4x slower)."""
+        self._set_cameras(True)
+        try:
+            return self._env.env._get_observations(force_update=True)
+        finally:
+            self._set_cameras(False)
+
+    def _in_range(self, box, T_world_cam):
+        """Is an object's box centre within config.SENSE_RANGE of the camera (always True if unset)?"""
+        if C.SENSE_RANGE is None:
+            return True
+        c = np.r_[box["center"], (box["z"][0] + box["z"][1]) / 2]
+        return np.linalg.norm(c - T_world_cam[:3, 3]) <= C.SENSE_RANGE
+
+    def _target_detectable(self):
+        """Would observe() report the target right now? (scene generation only)"""
+        tid = scene.target_id()
+        return self._wrist_pixels(tid) >= C.START_HIDDEN_PX and self._in_range(self.object_box(tid), self.wrist_pose())
+
+    def _wrist_pixels(self, name):
+        """Pixels of object `name` in the wrist camera's instance mask (scene generation only)."""
+        seg = self._observe()[f"{C.WRIST_CAMERA}_{_SEG_KEY}"]
+        ids = list(self._env.env.model.instances_to_ids.keys())
+        return int(np.sum(seg == ids.index(name) + 1))
+
+    def _set_cameras(self, on):
+        inner = self._env.env
+        for name in inner._observables:
+            if name.startswith((C.WRIST_CAMERA, C.SIDE_CAMERA)):
+                inner.modify_observable(name, "enabled", on)
 
     def _m(self):
         return self._env.sim.model._model, self._env.sim.data._data

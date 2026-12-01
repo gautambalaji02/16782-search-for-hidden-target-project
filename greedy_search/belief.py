@@ -54,6 +54,7 @@ class SearchMap:
                 continue
             entry = self.objects.setdefault(det["id"], {"category": det["category"], "moved": False})
             entry["box"] = det["box"]
+            entry.setdefault("box0", det["box"])              # where it stood when first seen
         return int(self.explored.sum() - before), found
 
     # ------------------------------------------------------------ queries
@@ -95,8 +96,10 @@ def _target_kernels(length, width):
 class ViewModel:
     """Predicts which cells a wrist-camera pose sees, with the seen objects as box occluders."""
 
-    def __init__(self, smap, K, image_hw):
+    def __init__(self, smap, K, image_hw, max_range=None):
+        """max_range: the sensor only certifies cells within this distance (m) of the camera (None: any)."""
         self.smap, self.K, (self.h, self.w) = smap, K, image_hw
+        self.max_range = max_range
         c = smap.centers.reshape(-1, 2)
         self.points = np.c_[c, np.full(len(c), TABLE_Z + CELL_Z)]
 
@@ -107,6 +110,8 @@ class ViewModel:
         z = pc[:, 2]
         uv = (pc @ self.K.T)[:, :2] / np.maximum(z, 1e-6)[:, None]
         vis = (z > 0.05) & (uv[:, 0] >= 0) & (uv[:, 0] < self.w) & (uv[:, 1] >= 0) & (uv[:, 1] < self.h)
+        if self.max_range is not None:
+            vis &= np.linalg.norm(pc, axis=1) <= self.max_range
         idx = np.flatnonzero(vis)
         if len(idx) and boxes:
             vis[idx] = ~_occluded(o, self.points[idx], boxes)

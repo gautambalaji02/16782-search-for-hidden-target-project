@@ -29,6 +29,27 @@ OBSTACLES = {
 }
 USE_MOKA_POT = False                # (no moka pot in the scene any more)
 
+# --- Target placement ---
+#   "under":    the original scene: the target is under one hider, chosen uniformly among those it fits.
+#   "semantic": world_model.py draws (relation, anchor) from a hidden "common sense" table:
+#               under a hider, behind a tall object, or beside an object. The other targets
+#               (ANCHORS) then also lie on the table as plain objects, e.g. a spoon to be found next to.
+PLACEMENT = "under"
+ANCHORS = {"fork": "left", "spoon": "left", "pen": "right", "eraser": "right"}   # category -> zone (semantic only)
+START_HIDDEN_PX = 50                # = DETECT_PX: semantic: re-draw the placement if the target would be detected from the start pose
+START_HIDDEN_TRIES = 40
+LIVE_VIEW = False                   # open a MuJoCo viewer window and update it every sim step (needs a display)
+SENSE_RANGE = None                  # m. None: the original sensor. Set (semantic scenes): the TARGET is only
+                                    # detected, and bare table only counts as explored, within this distance
+                                    # of the wrist camera (a small object needs a close look; other objects
+                                    # are still recognised from farther away, by pixel count as before).
+
+
+def use_semantic_scenes(sense_range=0.36):
+    """Switch to the learning-experiment setup: semantic placement + limited target sensing range."""
+    global PLACEMENT, SENSE_RANGE
+    PLACEMENT, SENSE_RANGE = "semantic", sense_range
+
 # Hiders: what the target can be put under, with the free space inside (m).
 #   ("round", r):        the target fits if half its length + TARGET_OFFSET <= r
 #   ("rect", (hx, hy)):  the target fits lengthwise along the hider's long side

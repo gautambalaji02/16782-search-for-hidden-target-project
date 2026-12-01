@@ -90,6 +90,23 @@ one target instead, set `TARGET_MODE` to its name.
 Ground truth records which hider was chosen and the zone it is in. Zones are
 computed from object poses, with the midline at y = 0.
 
+## Semantic scenes (learning experiments)
+
+`config.use_semantic_scenes()` switches two things on. The default stays the original scene.
+
+- **Placement from a hidden "common sense" table** (`world_model.py`). The target is *under* a
+  hider, *behind* a tall object (past it, as seen from the robot), or *beside* any object.
+  (relation, object) is drawn from `TRUTH[target]`, mixed 15% with uniform over the pairs that
+  fit. The other targets lie on the table as plain objects (`ANCHORS`). A placement the robot
+  would detect from its start pose is re-drawn. `ground_truth.get_ground_truth()` reports
+  `relation` and `hider_id` (the anchor).
+- **Sensing range** (`SENSE_RANGE`, 0.36 m). The target is detected, and bare table counts as
+  explored, only within this distance of the wrist camera. Other objects are still recognised
+  by pixel count. `env.sense_range` exposes it to planners as a sensor spec.
+
+Cameras now render only when the planner observes, not on every physics step. This makes runs
+about 2× faster, with no change in behaviour.
+
 ## Interface
 
 What a planner may use:

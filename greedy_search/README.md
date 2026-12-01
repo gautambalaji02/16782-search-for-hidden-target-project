@@ -99,6 +99,21 @@ is the camera now, and a green circle marks the found target.
 
 Playback is 10 fps. Each frame covers 0.2 s of sim, so the video runs at 2× real time.
 
+## Fixes (`--fixes`, off by default)
+
+`python -m greedy_search.planner --seed 0 --fixes`, or `GreedyPlanner(peek=True, retry=True)`.
+Without the flag the planner behaves exactly as described above.
+
+- After a lift, look at the uncovered spot. The carried object hides it from the wrist camera.
+- Retry a failed grasp once.
+- Do not count a view's cells again if the view revealed nothing.
+- When every parking spot is taken, put a parked (already searched) object back where it stood.
+- Before a grasp, return to the start pose, which unwinds the wrist. Approach with suction off,
+  abort if the hand cannot get above the object, and pick the suction point (top centre or an
+  edge) and hand rotation clear of tall neighbours.
+- Keep the camera roll near the start orientation, so views facing the robot do not roll the
+  wrist into its limits.
+
 ## Known limitations
 
 - **No retry after a failed lift.** A failed grasp is never retried. If that

@@ -15,7 +15,8 @@ def get_ground_truth(env):
     Returns {
       "seed": int,
       "target_id": str,
-      "hider_id": str,                     # obstacle the target was placed under at reset
+      "hider_id": str,                     # obstacle the target was placed under / behind / beside at reset
+      "relation": str,                     # "under" | "behind" | "beside"
       "objects": {id: {"category", "role" ("obstacle" | "target"), "pos" (3,), "quat_wxyz" (4,),
                        "zone" ("left" | "right", from the pose: y > 0 is the robot's left)}},
     }
@@ -29,7 +30,8 @@ def get_ground_truth(env):
         pos = d.xpos[b].copy()
         objs[name] = {"category": cat, "role": "target" if name == scene.target_id() else "obstacle",
                       "pos": pos, "quat_wxyz": d.xquat[b].copy(), "zone": zone_of(pos)}
-    return {"seed": env.seed, "target_id": scene.target_id(), "hider_id": env._layout.hider, "objects": objs}
+    return {"seed": env.seed, "target_id": scene.target_id(), "hider_id": env._layout.hider,
+            "relation": env._layout.relation, "objects": objs}
 
 
 def zone_of(pos):

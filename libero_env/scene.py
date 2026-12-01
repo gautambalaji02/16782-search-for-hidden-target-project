@@ -72,8 +72,12 @@ def _long_axis(fp):
 
 
 def obstacles():
-    """Instance name -> (category, zone), honouring USE_MOKA_POT."""
-    return {k: v for k, v in C.OBSTACLES.items() if C.USE_MOKA_POT or v[0] != "moka_pot"}
+    """Instance name -> (category, zone), honouring USE_MOKA_POT. In semantic placement the other
+    targets lie on the table too, as plain objects (config.ANCHORS)."""
+    out = {k: v for k, v in C.OBSTACLES.items() if C.USE_MOKA_POT or v[0] != "moka_pot"}
+    if C.PLACEMENT == "semantic":
+        out.update({f"{cat}_1": (cat, zone) for cat, zone in C.ANCHORS.items() if cat != C.TARGET})
+    return out
 
 
 def write_bddl(path):
@@ -152,7 +156,9 @@ def _valid(rect, zone, placed, name):
 @dataclass
 class Layout:
     poses: dict                 # name -> (body_xy (2,), yaw) for every obstacle and the target
-    hider: str
+    hider: str                  # the anchor: object the target is under / behind / beside
+    relation: str = "under"     # "under" | "behind" | "beside"
+    rects: list = None          # [(name, Rect)] of the obstacles, for re-drawing the target placement
 
 
 def sample_layout(footprints, rng):
@@ -185,6 +191,11 @@ def sample_layout(footprints, rng):
                 centre = place_rect(footprints[base], b_xy, b_yaw).center
                 t = b_yaw + rng.uniform(-0.3, 0.3)
                 poses[top] = (centre - _R2(t) @ footprints[top].center, t)
+            if C.PLACEMENT == "semantic":
+                layout = place_target_semantic(Layout(poses, None, rects=rects), footprints, rng)
+                if layout is not None:
+                    return layout
+                continue                                             # no feasible placement: new layout
             t_fp = footprints[target_id()]
             hiders = [h for h in C.HIDERS if h in poses and target_fits(t_fp, h)]
             hider = hiders[rng.integers(len(hiders))]
@@ -202,3 +213,95 @@ def sample_layout(footprints, rng):
             poses[target_id()] = (t_xy, t_yaw)
             return Layout(poses, hider)
     raise RuntimeError(f"no valid layout in {C.MAX_LAYOUTS} tries; loosen ZONE_* / REACH / MIN_GAP in config.py")
+
+
+# ------------------------------------------------------------------ semantic placement
+
+def _under_pose(footprints, poses, hider, rng):
+    """Target pose under `hider` (same rule as the original placement)."""
+    t_fp = footprints[target_id()]
+    body_xy, yaw = poses[hider]
+    centre = place_rect(footprints[hider], body_xy, yaw).center
+    if C.HIDERS[hider][0] == "round":
+        r, a = C.TARGET_OFFSET * np.sqrt(rng.uniform()), rng.uniform(0, 2 * np.pi)
+        t_yaw = rng.uniform(-np.pi, np.pi)
+    else:
+        r, a = 0.0, 0.0
+        t_yaw = yaw + _long_axis(footprints[hider]) - _long_axis(t_fp) + np.pi * rng.integers(2)
+    return centre + r * np.array([np.cos(a), np.sin(a)]) - _R2(t_yaw) @ t_fp.center, t_yaw
+
+
+def _near_pose(footprints, layout, anchor, relation, rng):
+    """Target lying on the table next to `anchor`: past it as seen from the robot base ("behind",
+    within 45 deg of the base -> anchor direction), or on any side ("beside"). Returns (body_xy, yaw) or None if it does not fit."""
+    from libero_env.world_model import NEAR_GAP
+    t_fp = footprints[target_id()]
+    a_rect = dict(layout.rects)[anchor]
+    away = a_rect.center - np.asarray(C.ROBOT_BASE_XY)
+    base = np.arctan2(away[1], away[0])
+    for _ in range(80):
+        if relation == "behind":                          # past the anchor, as seen from the robot base
+            th = base + rng.uniform(-np.pi / 4, np.pi / 4)
+        else:                                             # any side
+            th = base + rng.uniform(-np.pi, np.pi)
+        d = np.array([np.cos(th), np.sin(th)])
+        t_yaw = th + np.pi / 2 - _long_axis(t_fp) + rng.uniform(-0.25, 0.25) + np.pi * rng.integers(2)   # long side along the anchor
+        t_half = Rect(np.zeros(2), t_fp.half, t_yaw)
+        want = rng.uniform(*NEAR_GAP) + max(t_half.corners() @ d)       # target centre's distance from the anchor's edge
+        lo, hi = 0.0, float(np.linalg.norm(a_rect.half)) + want + 0.01   # bisect along d for that edge distance
+        for _ in range(30):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if _edge_dist(a_rect.center + d * mid, a_rect) < want else (lo, mid)
+        centre = a_rect.center + d * hi
+        rect = Rect(centre, t_fp.half, t_yaw)
+        cs = rect.corners()
+        if (cs[:, 0].min() < C.ZONE_X[0] or cs[:, 0].max() > C.ZONE_X[1] or np.abs(cs[:, 1]).max() > 0.40
+                or np.linalg.norm(centre - C.ROBOT_BASE_XY) > C.REACH):
+            continue
+        if any(_overlap(rect, r, C.MIN_GAP / 2) for _, r in layout.rects):
+            continue
+        return centre - _R2(t_yaw) @ t_fp.center, t_yaw
+    return None
+
+
+def _edge_dist(p, rect):
+    """Distance (m) from point p to a Rect (0 inside)."""
+    c, s = np.cos(rect.yaw), np.sin(rect.yaw)
+    d = np.asarray(p) - rect.center
+    lx, ly = d[0] * c + d[1] * s, -d[0] * s + d[1] * c
+    return float(np.hypot(max(abs(lx) - rect.half[0], 0), max(abs(ly) - rect.half[1], 0)))
+
+
+def feasible_placements(footprints, layout):
+    """[(relation, anchor instance, anchor category)] possible in this layout."""
+    from libero_env.world_model import BEHIND_MIN_H
+    t_fp = footprints[target_id()]
+    out = []
+    for name, (cat, _) in obstacles().items():
+        if name not in layout.poses:
+            continue
+        if name in C.HIDERS and target_fits(t_fp, name):
+            out.append(("under", name, cat))
+        if footprints[name].z_high - footprints[name].z_low >= BEHIND_MIN_H:
+            out.append(("behind", name, cat))
+        out.append(("beside", name, cat))
+    return out
+
+
+def place_target_semantic(layout, footprints, rng, exclude=()):
+    """Draw (relation, anchor) from world_model.py and place the target. Pairs in `exclude`, or that do
+    not fit geometrically, are dropped and the draw repeated. Returns a new Layout, or None."""
+    from libero_env.world_model import placement_probs
+    pairs = [p for p in feasible_placements(footprints, layout) if (p[0], p[1]) not in exclude]
+    p = placement_probs(C.TARGET, pairs) if pairs else np.zeros(0)
+    while pairs and p.sum() > 0:
+        k = rng.choice(len(pairs), p=p / p.sum())
+        rel, anchor, _ = pairs[k]
+        pose = _under_pose(footprints, layout.poses, anchor, rng) if rel == "under" else \
+            _near_pose(footprints, layout, anchor, rel, rng)
+        if pose is not None:
+            poses = dict(layout.poses)
+            poses[target_id()] = pose
+            return Layout(poses, anchor, rel, layout.rects)
+        p[k] = 0.0
+    return None

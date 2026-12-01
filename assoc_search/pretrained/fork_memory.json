@@ -1,0 +1,249 @@
+{
+ "finds": [
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "glazed_rim_porcelain_ramekin",
+   "credit": 0.5,
+   "seed": 1000
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 0.5,
+   "seed": 1000
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "akita_black_bowl",
+   "credit": 1.0,
+   "seed": 1001
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "plate",
+   "credit": 1.0,
+   "seed": 1002
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "akita_black_bowl",
+   "credit": 1.0,
+   "seed": 1003
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "akita_black_bowl",
+   "credit": 1.0,
+   "seed": 1004
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1005
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "ketchup",
+   "credit": 1.0,
+   "seed": 1006
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "akita_black_bowl",
+   "credit": 1.0,
+   "seed": 1007
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1008
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "cookies",
+   "credit": 0.5,
+   "seed": 1009
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 0.5,
+   "seed": 1009
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1010
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "file_box",
+   "credit": 1.0,
+   "seed": 1011
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "pen_stand",
+   "credit": 0.5,
+   "seed": 1012
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "stapler",
+   "credit": 0.5,
+   "seed": 1012
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1013
+  },
+  {
+   "target": "fork",
+   "relation": "behind",
+   "anchor": "file_box",
+   "credit": 1.0,
+   "seed": 1014
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1015
+  },
+  {
+   "target": "fork",
+   "relation": "other",
+   "anchor": null,
+   "credit": 1.0,
+   "seed": 1016
+  },
+  {
+   "target": "fork",
+   "relation": "behind",
+   "anchor": "milk",
+   "credit": 0.5,
+   "seed": 1017
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "glazed_rim_porcelain_ramekin",
+   "credit": 0.5,
+   "seed": 1017
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "pen",
+   "credit": 1.0,
+   "seed": 1018
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "plate",
+   "credit": 1.0,
+   "seed": 1019
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1020
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "file_box",
+   "credit": 0.5,
+   "seed": 1021
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "eraser",
+   "credit": 0.5,
+   "seed": 1021
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "ketchup",
+   "credit": 0.5,
+   "seed": 1023
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 0.5,
+   "seed": 1023
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1024
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1025
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "akita_black_bowl",
+   "credit": 1.0,
+   "seed": 1026
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1027
+  },
+  {
+   "target": "fork",
+   "relation": "under",
+   "anchor": "akita_black_bowl",
+   "credit": 1.0,
+   "seed": 1028
+  },
+  {
+   "target": "fork",
+   "relation": "beside",
+   "anchor": "spoon",
+   "credit": 1.0,
+   "seed": 1029
+  }
+ ]
+}

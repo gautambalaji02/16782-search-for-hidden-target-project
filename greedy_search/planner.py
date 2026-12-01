@@ -27,6 +27,7 @@ import numpy as np
 
 from greedy_search.belief import AREA_X, AREA_Y, CELL, TABLE_Z, SearchMap, ViewModel
 from greedy_search.motion import Motion, look_at_R
+from libero_env import config as C
 from libero_env.search_env import make_env
 
 N_VIEWS = 40                        # view samples per decision
@@ -36,6 +37,7 @@ VIEW_AZ = 60                        # deg either side of "towards the robot"
 CAM_SPEED = 0.25                    # m/s, for time estimates
 VIEW_FIXED_T = 1.0                  # s added to every view
 LIFT_FIXED_T = 8.0                  # s added to every lift (descend, grasp, place, release)
+RETURN_T = 12.0                     # s to put a parked object back where it stood (fixes, when every spot is taken)
 MIN_GAIN = 3                        # cells
 MAX_ACTIONS = 15
 OBS_EVERY = 4                       # sim steps between observations while moving
@@ -49,11 +51,20 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
 
 
 class GreedyPlanner:
-    def __init__(self, env, rng, record=True):
+    def __init__(self, env, rng, record=True, peek=False, retry=False, max_actions=MAX_ACTIONS):
+        """peek:  after a lift, look at the uncovered spot before anything else (the carried object
+                  blocks the wrist camera's view of its own footprint, so a plain lift often misses it).
+           retry: a failed grasp may be tried once more instead of marking the object as done; and cells a
+                  view promised but did not reveal are not counted again (no repeating a useless view).
+        Both default to off, which is the original greedy behaviour."""
         self.env, self.rng, self.record = env, rng, record
+        self.peek, self.retry, self.max_actions = peek, retry, max_actions
+        self.found_at = None         # sim step at which the target was first detected
         self.map = SearchMap(env.target_spec())
         obs = env.observe()
-        self.vm = ViewModel(self.map, obs["K"], obs["rgb"].shape[:2])
+        self.vm = ViewModel(self.map, obs["K"], obs["rgb"].shape[:2], max_range=getattr(env, "sense_range", None))
+        self.stale = np.zeros_like(self.map.explored)   # retry fix: cells a view promised but did not reveal
+        self.parked = []                                 # names of objects parked off the area, oldest first
         self.found = None
         self.frames, self.log = [], []
         self.status = "start"
@@ -61,6 +72,8 @@ class GreedyPlanner:
         self._last = obs
         self._absorb(obs)
         self.motion = Motion(env, self._on_step)
+        self.motion.home_before_grasp = retry
+        self.motion.look_ref = self.motion.R_down if retry else None
 
     # ------------------------------------------------------------ observing
 
@@ -68,16 +81,26 @@ class GreedyPlanner:
         _, found = self.map.update(obs)
         if found is not None and self.found is None:
             self.found = found
+            self.found_at = getattr(getattr(self, "motion", None), "n_steps", 0)
         self._last = obs
 
     def _on_step(self, state):
         if self.motion.n_steps % OBS_EVERY == 0:
             self._absorb(self.env.observe())
-            if self.record:
-                self.frames.append(self._frame())
+            if self.record or C.LIVE_VIEW:
+                frame = self._frame()
+                if self.record:
+                    self.frames.append(frame)
+                if C.LIVE_VIEW:                          # live planner window (wrist | side | map + action text)
+                    cv2.imshow("search planner", cv2.resize(frame, None, fx=1.4, fy=1.4))
+                    cv2.waitKey(1)
         return self.found is not None
 
     # ------------------------------------------------------------ scoring
+
+    def _value(self, mask):
+        """Worth of a set of cells. Greedy: every viable cell counts 1. Subclasses weight cells."""
+        return int(mask.sum())
 
     def _boxes(self, skip=()):
         return [o["box"] for n, o in self.map.objects.items() if n not in skip]
@@ -97,23 +120,28 @@ class GreedyPlanner:
             if np.linalg.norm(cam[:2] - ROBOT_BASE) > 0.75 or not self.motion.view_ok(cam, look):
                 continue
             T = np.eye(4)
-            T[:3, :3], T[:3, 3] = look_at_R(cam, look), cam
+            T[:3, :3], T[:3, 3] = look_at_R(cam, look, self.motion.look_ref), cam
             seen = self.vm.visible(T, boxes)
-            gain = n_viable - int(self.map.viable(self.map.explored | seen).sum())
+            if self.retry:
+                seen &= ~self.stale
+            gain = n_viable - self._value(self.map.viable(self.map.explored | seen))
             t = np.linalg.norm(cam - cam_now) / CAM_SPEED + VIEW_FIXED_T
-            out.append({"kind": "view", "gain": gain, "time": t, "score": gain / t, "cam": cam, "look": look})
+            out.append({"kind": "view", "gain": gain, "time": t, "score": gain / t, "cam": cam, "look": look, "seen": seen})
         return out
 
     def _lift_options(self, n_viable):
         eef = self.env.eef_pos()
         out = []
         for name, o in self.map.objects.items():
-            if o["moved"] or self.motion.park_choice(PARK_SPOTS, o["box"], name) is None:
+            if o["moved"]:
+                continue
+            full = self.motion.park_choice(PARK_SPOTS, o["box"], name) is None
+            if full and not (self.retry and self.parked):        # fixes: a parked object can be put back first
                 continue
             fp = self.map.footprint(o["box"])
-            gain = n_viable - int(self.map.viable(self.map.explored | fp).sum())
+            gain = n_viable - self._value(self.map.viable(self.map.explored | fp))
             d = np.linalg.norm(o["box"]["center"] - eef[:2]) + 0.6          # there, then to a parking spot
-            t = d / CAM_SPEED + LIFT_FIXED_T
+            t = d / CAM_SPEED + LIFT_FIXED_T + (0.6 / CAM_SPEED + VIEW_FIXED_T if self.peek else 0.0) + (RETURN_T if full else 0.0)
             out.append({"kind": "lift", "gain": gain, "time": t, "score": gain / t, "object": name})
         return out
 
@@ -121,14 +149,14 @@ class GreedyPlanner:
 
     def run(self):
         t0 = time.time()
-        for k in range(MAX_ACTIONS):
+        for k in range(self.max_actions):
             if self.found is not None:
                 break
             viable = self.map.viable()
-            n_viable = int(viable.sum())
-            if n_viable == 0:
+            if not viable.any():
                 self.status = "nothing viable left"
                 break
+            n_viable = self._value(viable)
             options = self._view_options(viable, n_viable) + self._lift_options(n_viable)
             if not options:
                 self.status = "no feasible action"
@@ -148,9 +176,14 @@ class GreedyPlanner:
                 self.plan = {"cam": c, "look": l,
                              "text": f"next camera pose ({c[0]:+.2f}, {c[1]:+.2f}, {c[2] - TABLE_Z:.2f} up), "
                                      f"looking at ({l[0]:+.2f}, {l[1]:+.2f})"}
+                before = self.map.viable()
                 entry["reached"] = self.motion.go_view(best["cam"], best["look"])
+                if self.retry and self.found is None and (before & ~self.map.viable()).sum() < MIN_GAIN:
+                    self.stale |= best["seen"]                         # it did not deliver: do not count these again
             else:
                 name = best["object"]
+                if self.motion.park_choice(PARK_SPOTS, self.map.objects[name]["box"], name) is None and self.parked:
+                    entry["returned"] = self._return_parked()
                 self.status = f"#{k} LIFT {name}: {why}"
                 box = self.map.objects[name]["box"]
                 park = self.motion.park_choice(PARK_SPOTS, box, name)
@@ -163,8 +196,13 @@ class GreedyPlanner:
                 entry["object"], entry["grasped"] = name, ok
                 if ok:
                     entry["parked_at"] = self.motion.place(PARK_SPOTS)
+                    if entry["parked_at"] is not None:
+                        self.parked.append(name)
                 self.motion.interruptible = True
-                self.map.objects[name]["moved"] = True                 # tried once, either way
+                tries = self.map.objects[name]["tries"] = self.map.objects[name].get("tries", 0) + 1
+                self.map.objects[name]["moved"] = ok or not self.retry or tries >= 2
+                if ok and self.peek and self.found is None:
+                    entry["peeked"] = self._peek(box)
             entry["viable_after"] = int(self.map.viable().sum())
             self.log.append(entry)
             print("  " + "  ".join(f"{k}={v}" for k, v in entry.items()))
@@ -172,8 +210,33 @@ class GreedyPlanner:
             self._finish()
         return {"found": self.found is not None, "status": self.status, "actions": len(self.log),
                 "sim_steps": self.motion.n_steps, "sim_time_s": self.motion.n_steps * 0.05,
+                "found_at_s": None if self.found_at is None else round(self.found_at * 0.05, 2),
                 "wall_time_s": round(time.time() - t0, 1),
                 "lifts": sum(e["kind"] == "lift" for e in self.log)}
+
+    def _return_parked(self):
+        """Every parking spot is taken: put the oldest parked object back where it stood (already searched)."""
+        name = self.parked.pop(0)
+        home = self.map.objects[name]["box0"]["center"]
+        self.status = f"put {name} back to free a parking spot"
+        self.plan = {"cam": None, "look": None, "park": tuple(home), "text": f"next: put {name} back where it stood"}
+        self.motion.interruptible = False
+        ok = self.motion.pick(name)
+        spot = self.motion.place([tuple(home)], in_area=True) if ok else None
+        self.motion.interruptible = True
+        return name if spot is not None else None
+
+    def _peek(self, box):
+        """Look at where a lifted object stood: camera above that spot, looking down at it."""
+        g = np.r_[box["center"], TABLE_Z]
+        toward = (ROBOT_BASE - g[:2]) / np.linalg.norm(ROBOT_BASE - g[:2])
+        for back, up in [(0.05, 0.28), (0.10, 0.30), (0.0, 0.34), (0.15, 0.32)]:
+            cam = g + np.r_[back * toward, up]
+            if self.motion.view_ok(cam, g):
+                self.status = "peek at the uncovered spot"
+                self.plan = {"cam": cam, "look": g, "text": f"next: look at the uncovered spot ({g[0]:+.2f}, {g[1]:+.2f})"}
+                return self.motion.go_view(cam, g)
+        return False
 
     def _finish(self):
         """Fixed ending once the target is seen: put down anything held, then bring the
@@ -271,10 +334,12 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--suffix", default="", help="added to the video name, e.g. annotated -> seed001_spoon_annotated.mp4")
+    ap.add_argument("--fixes", action="store_true", help="peek after each lift and retry a failed grasp once")
     args = ap.parse_args()
 
     env = make_env(args.seed)
-    planner = GreedyPlanner(env, np.random.default_rng(args.seed), record=not args.no_video)
+    planner = GreedyPlanner(env, np.random.default_rng(args.seed), record=not args.no_video,
+                            peek=args.fixes, retry=args.fixes)
     suffix = f"_{args.suffix}" if args.suffix else ""
     path = os.path.join(OUT, f"seed{args.seed:03d}_{env.target_spec()['category']}{suffix}.mp4")
     if not args.no_video:
