@@ -60,9 +60,9 @@ class GreedyPlanner:
         self.env, self.rng, self.record = env, rng, record
         self.peek, self.retry, self.max_actions = peek, retry, max_actions
         self.found_at = None         # sim step at which the target was first detected
-        self.map = SearchMap(env.target_spec())
+        self.map = self._make_map()
         obs = env.observe()
-        self.vm = ViewModel(self.map, obs["K"], obs["rgb"].shape[:2], max_range=getattr(env, "sense_range", None))
+        self.vm = self._make_view_model(obs)
         self.stale = np.zeros_like(self.map.explored)   # retry fix: cells a view promised but did not reveal
         self.parked = []                                 # names of objects parked off the area, oldest first
         self.found = None
@@ -71,9 +71,20 @@ class GreedyPlanner:
         self.plan = None             # what the arm is about to do, for the video overlay
         self._last = obs
         self._absorb(obs)
-        self.motion = Motion(env, self._on_step)
+        self.motion = self._make_motion()
         self.motion.home_before_grasp = retry
         self.motion.look_ref = self.motion.R_down if retry else None
+
+    # ------------------------------------------------------------ scene hooks (shelf_search overrides these)
+
+    def _make_map(self):
+        return SearchMap(self.env.target_spec())
+
+    def _make_view_model(self, obs):
+        return ViewModel(self.map, obs["K"], obs["rgb"].shape[:2], max_range=getattr(self.env, "sense_range", None))
+
+    def _make_motion(self):
+        return Motion(self.env, self._on_step)
 
     # ------------------------------------------------------------ observing
 
@@ -97,6 +108,10 @@ class GreedyPlanner:
         return self.found is not None
 
     # ------------------------------------------------------------ scoring
+
+    def _fallback(self, options, viable):
+        """The best gain is below MIN_GAIN: the action to take anyway, or None to stop. Greedy: stop."""
+        return None
 
     def _value(self, mask):
         """Worth of a set of cells. Greedy: every viable cell counts 1. Subclasses weight cells."""
@@ -142,7 +157,7 @@ class GreedyPlanner:
             gain = n_viable - self._value(self.map.viable(self.map.explored | fp))
             d = np.linalg.norm(o["box"]["center"] - eef[:2]) + 0.6          # there, then to a parking spot
             t = d / CAM_SPEED + LIFT_FIXED_T + (0.6 / CAM_SPEED + VIEW_FIXED_T if self.peek else 0.0) + (RETURN_T if full else 0.0)
-            out.append({"kind": "lift", "gain": gain, "time": t, "score": gain / t, "object": name})
+            out.append({"kind": "lift", "gain": gain, "time": t, "score": gain / t, "object": name, "reveal": fp})
         return out
 
     # ------------------------------------------------------------ main loop
@@ -163,6 +178,8 @@ class GreedyPlanner:
                 break
             best = max(options, key=lambda o: o["score"])
             if best["gain"] < MIN_GAIN:
+                best = self._fallback(options, viable)
+            if best is None:
                 self.status = f"best action reveals < {MIN_GAIN} viable cells"
                 break
             entry = {"step": k, "kind": best["kind"], "gain": best["gain"], "time_est": round(best["time"], 1),

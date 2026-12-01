@@ -46,6 +46,7 @@ class ShelfParams:
     behind_max_visible: float = 0.3     # "behind": max fraction of the level's front cameras that see the target
     # --- validation
     check_reach: bool = True            # every object and the target must have a reachable suction pose (reach.py)
+    cover_pickable: bool = True         # the hider / occluder must be pickable with every other object in place
     reach_zones: bool = True            # place objects only where the arm can reach them (reach.zone_maps, cached)
 
     @property

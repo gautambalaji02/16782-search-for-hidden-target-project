@@ -204,7 +204,7 @@ class ShelfEnv(SearchEnv):
         from shelf_env.shelf import GEN_DIR
         import hashlib
         key = json.dumps({"shelf": self.geom.key(), "params": {k: v for k, v in self.params.to_dict().items()
-                                                               if k not in ("level_weights", "check_reach")},
+                                                               if k not in ("level_weights", "check_reach", "cover_pickable")},
                           "tries": self.FEAS_TRIES, "v": 1}, sort_keys=True, default=str)
         path = os.path.join(GEN_DIR, f"feasible_{hashlib.sha1(key.encode()).hexdigest()[:12]}.json")
         if os.path.exists(path):
@@ -350,6 +350,8 @@ class ShelfEnv(SearchEnv):
             checks["unreachable"] = unreachable
             if unreachable:
                 return False, {**checks, "reject": "unreachable:" + ",".join(sorted(n.rsplit("_", 1)[0] for n in unreachable))}
+            if self.params.cover_pickable and lay.cover and self._reach.reachable(lay.cover, (lay.target,)) is None:
+                return False, {**checks, "reject": "cover_not_pickable"}
             checks["target_direct_reachable"] = self._reach.direct_reachable(lay)
         return True, checks
 

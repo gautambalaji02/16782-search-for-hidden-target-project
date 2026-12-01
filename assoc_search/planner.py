@@ -29,7 +29,7 @@ objects, from the robot's own perception only. That is what gets learned.
 import numpy as np
 
 from greedy_search.belief import TABLE_Z
-from greedy_search.planner import ROBOT_BASE, GreedyPlanner
+from greedy_search.planner import MIN_GAIN, ROBOT_BASE, GreedyPlanner
 
 from assoc_search.memory import OTHER
 
@@ -131,7 +131,7 @@ class WeightedPlanner(GreedyPlanner):
             if slot == OTHER or slot[1] not in seen:
                 spread += w
                 continue
-            regions = [region(centers, self.box0[n], slot[0]) for n, c in cats.items() if c == slot[1]]
+            regions = [self._region(self.box0[n], slot[0]) for n, c in cats.items() if c == slot[1]]
             regions = [r for r in regions if r.any()]
             if not regions:                                # e.g. "behind" a flat object: nowhere to put it
                 spread += w
@@ -143,6 +143,22 @@ class WeightedPlanner(GreedyPlanner):
 
     def _value(self, mask):
         return float(self.density()[mask].sum())
+
+    def _fallback(self, options, viable):
+        """The learned weights leave nothing worth MIN_GAIN, but viable cells may remain where the weights are
+        low (an anchor never seen before): search those like greedy (plain cells / s) rather than stop."""
+        n = int(viable.sum())
+        best = None
+        for o in options:
+            reveal = o["seen"] if o["kind"] == "view" else o["reveal"]
+            cells = n - int(self.map.viable(self.map.explored | reveal).sum())
+            if cells >= MIN_GAIN and (best is None or cells / o["time"] > best["score"]):
+                best = {**o, "gain": cells, "score": cells / o["time"]}
+        return best
+
+    def _region(self, box, relation):
+        """R_{o,r} on the map grid (the shelf version also restricts it to the object's level)."""
+        return region(self.map.centers, box, relation)
 
     def _finish(self):
         """Before the usual ending, one survey view above the found target, so the objects around it

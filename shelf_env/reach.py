@@ -202,11 +202,13 @@ class Reach:
         pitch = np.deg2rad(20)
         axis = np.array([np.cos(pitch), 0.0, -np.sin(pitch)])
         cam = self.m.camera("robot0_eye_in_hand").id
-        seeds = [self.d.qpos[self.qadr].copy()] + [self.rng.uniform(self.lo, self.hi) for _ in range(20)]
+        ready = np.array([0.0, 0.196, 0.0, -2.618, 0.0, 2.94, 0.785])   # the Panda's usual ready posture
+        seeds = [self.d.qpos[self.qadr].copy(), ready] + [self.rng.uniform(self.lo, self.hi) for _ in range(20)]
         for wide in self.rolls(axis)[:1]:                      # hand flat (wide side horizontal), both signs:
             for sign in (1.0, -1.0):                           # keep the one whose wrist image is upright
                 q = self.ik(pos, axis, seeds, sign * wide, signed=True)
-                if q is None or not self.clear(q):
+                loose = tuple(self.env.all_objects) + tuple(self.env.all_targets) + tuple(self.env._probes)
+                if q is None or not self.clear(q, loose):              # objects: LIBERO's reset spots, moved by the layout next
                     continue
                 self._fk(q)
                 mujoco.mj_camlight(self.m, self.d)

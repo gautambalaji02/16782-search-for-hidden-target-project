@@ -45,8 +45,18 @@ from assoc_search.memory import OTHER, AssociationMemory  # noqa: E402
 from assoc_search.planner import WeightedPlanner  # noqa: E402
 from greedy_search.planner import VIDEO_FPS, GreedyPlanner, _VideoStream  # noqa: E402
 from libero_env.search_env import make_env                # noqa: E402
+from shelf_search.planner import ShelfGreedy, ShelfWeighted  # noqa: E402
 
 MAX_ACTIONS = 40
+
+
+def make_scene_env(scene, seed, target=None, preset="medium"):
+    """The table scene (libero_env, semantic) or the shelf (shelf_env, target fixed to `target` if given)."""
+    if scene == "shelf":
+        from shelf_env.env import make_env as make_shelf_env
+        from shelf_env.params import ShelfParams
+        return make_shelf_env(seed, ShelfParams.preset(preset, **({"targets": (target,)} if target else {})))
+    return make_env(seed)
 
 
 def oracle_weights(target):
@@ -59,20 +69,23 @@ def oracle_weights(target):
     return out
 
 
-def run_episode(env, variant, seed, memory, mean, record=False, video=None):
+def run_episode(env, variant, seed, memory, mean, record=False, video=None, scene="table"):
     """memory: the AssociationMemory this variant learns from (None for greedy / oracle).
     video: write an mp4 of the search to this path (wrist | side | planner map, 2x real time)."""
     record = record or video is not None
-    target = C.TARGET
+    shelf = scene == "shelf"
+    if shelf and variant == "oracle":
+        raise ValueError("oracle needs the table's hidden placement table; not available on the shelf")
+    target = env.target_spec()["category"] if shelf else C.TARGET
     rng = np.random.default_rng(seed)                     # same view samples for every variant
     kw = dict(record=record, peek=variant != "greedy_orig", retry=variant != "greedy_orig", max_actions=MAX_ACTIONS)
     weights = None
     if variant in ("greedy", "greedy_orig"):
-        planner = GreedyPlanner(env, rng, **kw)
+        planner = (ShelfGreedy if shelf else GreedyPlanner)(env, rng, **kw)
     else:
         weights = oracle_weights(target) if variant == "oracle" else \
             memory.weights(target, rng=None if mean else np.random.default_rng([seed, 7]))
-        planner = WeightedPlanner(env, rng, weights, **kw)
+        planner = (ShelfWeighted if shelf else WeightedPlanner)(env, rng, weights, **kw)
     if video:
         planner.frames = _VideoStream(video)               # frames go straight to disk
     t0 = time.time()
@@ -88,11 +101,16 @@ def run_episode(env, variant, seed, memory, mean, record=False, video=None):
     # what the robot itself concludes about where the target was (perception only)
     rel = planner.relation_of_find() if isinstance(planner, WeightedPlanner) else None
 
-    from libero_env.ground_truth import get_ground_truth  # scoring only, after the search
-    gt = get_ground_truth(env)
-    anchor = gt["objects"][gt["hider_id"]]["category"] if gt["hider_id"] else None
+    if shelf:                                             # scoring only, after the search
+        gt = env.ground_truth()
+        true_rel, anchor = gt["mode"], gt["cover"].rsplit("_", 1)[0] if gt["cover"] else None
+    else:
+        from libero_env.ground_truth import get_ground_truth
+        gt = get_ground_truth(env)
+        true_rel = gt["relation"]
+        anchor = gt["objects"][gt["hider_id"]]["category"] if gt["hider_id"] else None
     rec = {"variant": variant, "seed": seed, "target": target, **res,
-           "true_relation": gt["relation"], "true_anchor": anchor,
+           "true_relation": true_rel, "true_anchor": anchor,
            "found_as": [[r, c, round(w, 2)] for r, c, _, w in rel] if rel else None}
     if weights is not None:
         top = sorted(weights.items(), key=lambda kv: -kv[1])[:4]
@@ -110,6 +128,8 @@ def main():
     ap.add_argument("--memory", default=None, help="start the learner from this memory.json (e.g. another target's)")
     ap.add_argument("--mean", action="store_true", help="use the posterior mean instead of Thompson draws")
     ap.add_argument("--view", action="store_true", help="show the sim live in a MuJoCo window (slower)")
+    ap.add_argument("--scene", default="table", choices=("table", "shelf"), help="shelf: shelf_env (looks and lifts)")
+    ap.add_argument("--preset", default="medium", help="shelf difficulty: easy, medium, hard")
     args = ap.parse_args()
     C.LIVE_VIEW = args.view
 
@@ -137,19 +157,19 @@ def main():
             if (variant, seed) in done:
                 continue
             if env is None:
-                env = make_env(seed)
+                env = make_scene_env(args.scene, seed, args.target, args.preset)
             else:
                 env.reset(seed)
             mem = memories.get(variant)
-            rec, rel = run_episode(env, variant, seed, mem, args.mean)
+            rec, rel = run_episode(env, variant, seed, mem, args.mean, scene=args.scene)
             rec["episode"] = k
             if mem is not None and rel is not None:
                 for r, c, _, w in rel:
-                    mem.add_find(C.TARGET, r, c, credit=w, seed=seed)
+                    mem.add_find(rec["target"], r, c, credit=w, seed=seed)
                 mem.save()
             with open(ep_path, "a") as f:
                 f.write(json.dumps(rec, default=float) + "\n")
-            print(f"ep {k:3d} seed {seed} {variant:11s} {C.TARGET:6s} found={rec['found']!s:5s} "
+            print(f"ep {k:3d} seed {seed} {variant:11s} {rec['target']:6s} found={rec['found']!s:5s} "
                   f"t={rec['found_at_s'] if rec['found'] else rec['sim_time_s']:6.1f}s actions={rec['actions']:2d} "
                   f"lifts={rec['lifts']} true={rec['true_relation']}:{rec['true_anchor']} "
                   f"found_as={rec['found_as']} wall={rec['wall_time_s']}s", flush=True)

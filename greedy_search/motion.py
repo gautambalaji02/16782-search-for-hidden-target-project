@@ -274,7 +274,8 @@ class Motion:
             for p in probe:
                 d = p[:2] - b["center"]
                 lx, ly = abs(d[0] * c + d[1] * s), abs(-d[0] * s + d[1] * c)
-                if lx < b["half"][0] + INFLATE and ly < b["half"][1] + INFLATE and p[2] < b["z"][1] + INFLATE:
+                if lx < b["half"][0] + INFLATE and ly < b["half"][1] + INFLATE and \
+                        b["z"][0] - INFLATE < p[2] < b["z"][1] + INFLATE:
                     return True
         return False
 

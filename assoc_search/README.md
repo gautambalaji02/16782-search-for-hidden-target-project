@@ -207,7 +207,8 @@ python -m assoc_search.analyze assoc_search/out/spoon_rep* --block 5
 ```
 
 Options: `--episodes`, `--seed0` (first scene seed), `--target` (fork, spoon, pen, eraser; default
-rotates by seed), `--variants`, `--memory`, `--mean`, `--view`. Output in `--out`: `episodes.jsonl`
+rotates by seed), `--variants`, `--memory`, `--mean`, `--view`, `--scene shelf` (Shubham's shelf;
+see [`shelf_search`](../shelf_search/README.md)) and `--preset` (shelf difficulty). Output in `--out`: `episodes.jsonl`
 (one line per variant and episode) and the learners' memories. Runs are resumable: finished
 (variant, seed) pairs are skipped. **Run one simulation at a time**; two at once have crashed a
 laptop.
