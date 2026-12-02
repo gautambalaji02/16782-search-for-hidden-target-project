@@ -74,7 +74,8 @@ def _long_axis(fp):
 def obstacles():
     """Instance name -> (category, zone), honouring USE_MOKA_POT. In semantic placement the other
     targets lie on the table too, as plain objects (config.ANCHORS)."""
-    out = {k: v for k, v in C.OBSTACLES.items() if C.USE_MOKA_POT or v[0] != "moka_pot"}
+    out = {k: v for k, v in C.OBSTACLES.items()
+           if (C.USE_MOKA_POT or v[0] != "moka_pot") and v[0] != C.TARGET}   # an everyday object can be the target
     if C.PLACEMENT == "semantic":
         out.update({f"{cat}_1": (cat, zone) for cat, zone in C.ANCHORS.items() if cat != C.TARGET})
     return out

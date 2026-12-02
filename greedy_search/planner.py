@@ -185,7 +185,7 @@ class GreedyPlanner:
             entry = {"step": k, "kind": best["kind"], "gain": best["gain"], "time_est": round(best["time"], 1),
                      "viable_before": n_viable}
             n_views = sum(o["kind"] == "view" for o in options)
-            why = f"+{best['gain']} viable cells in ~{best['time']:.1f}s = {best['score']:.0f} cells/s " \
+            why = f"+{best['gain']:.0f} viable cells in ~{best['time']:.1f}s = {best['score']:.0f} cells/s " \
                   f"(best of {n_views} views, {len(options) - n_views} lifts)"
             if best["kind"] == "view":
                 self.status = f"#{k} VIEW: {why}"
