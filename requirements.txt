@@ -1,0 +1,14 @@
+# Python 3.10. Install with (see README.md for why the variable is needed):
+#   CMAKE_POLICY_VERSION_MINIMUM=3.5 pip install -r requirements.txt
+
+# Simulator stack. The pins matter: robosuite 1.4.0 breaks on MuJoCo newer than 3.2.x
+# (AssertionError in get_joint_qpos_addr while building every scene).
+libero==0.1.1          # LIBERO packaged on PyPI (huggingface/lerobot-libero); downloads its assets on first use
+robosuite==1.4.0
+mujoco==3.2.3
+numpy==1.26.4
+
+# Used directly by this repo
+opencv-python==4.11.0.86
+matplotlib==3.10.9
+pillow==12.3.0
