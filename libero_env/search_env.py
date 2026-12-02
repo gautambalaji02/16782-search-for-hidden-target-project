@@ -50,6 +50,7 @@ class SearchEnv:
         self._layout = None                       # scene.Layout of the last reset (ground truth)
         self._footprints = None                   # name -> scene.Footprint, measured at the last reset
         self._held = None                         # (name, T_grip_obj) while an object is attached
+        self._scene_version, self._obs_cache = 0, None    # cached camera images (see _observe)
         self._viewer = None                       # live window (config.LIVE_VIEW)
 
     def _build(self):
@@ -80,6 +81,7 @@ class SearchEnv:
             self._build()
         np.random.seed(seed)                      # LIBERO's own placement and robot init noise
         self._env.reset()
+        self._scene_version += 1
         self._set_cameras(False)                  # reset may rebuild the observables; render only in _observe()
         sim = self._env.sim
         rng = np.random.default_rng(seed)
@@ -124,6 +126,10 @@ class SearchEnv:
             state = self.step(C.IDLE_ACTION)
         if C.GRASP_MODE == "suction":
             self._suction_look()
+        if C.WRIST_FOVY is not None:                                      # narrower wrist view (LIBERO rebuilds
+            m = self._m()[0]                                              # the model on reset, so set it each time)
+            m.cam_fovy[m.camera(C.WRIST_CAMERA).id] = C.WRIST_FOVY
+        self._scene_version += 1                  # camera / look changed after any render during reset
         return state
 
     def _live_sync(self):
@@ -147,6 +153,7 @@ class SearchEnv:
         if C.GRASP_MODE == "suction":
             physical[-1] = 1.0                    # fingers always closed: they form the suction tool's tip
         obs, _, _, _ = self._env.step(physical)
+        self._scene_version += 1
         self._update_grasp(action[-1])
         if C.LIVE_VIEW:
             self._live_sync()
@@ -357,12 +364,18 @@ class SearchEnv:
 
     def _observe(self):
         """Render the cameras now. Between calls they are switched off, so step() does physics only
-        (LIBERO otherwise renders every camera on every step, ~4x slower)."""
+        (LIBERO otherwise renders every camera on every step, ~4x slower). The images are cached until
+        the scene changes (a step, a reset, an object moved by hand): observe(), get_wrist_rgbd() and
+        get_side_rgb() at the same moment then share one render instead of rendering three times."""
+        if self._obs_cache is not None and self._obs_cache[0] == self._scene_version:
+            return self._obs_cache[1]
         self._set_cameras(True)
         try:
-            return self._env.env._get_observations(force_update=True)
+            obs = self._env.env._get_observations(force_update=True)
         finally:
             self._set_cameras(False)
+        self._obs_cache = (self._scene_version, obs)
+        return obs
 
     def _in_range(self, box, T_world_cam):
         """Is an object's box centre within config.SENSE_RANGE of the camera (always True if unset)?"""
@@ -398,6 +411,7 @@ class SearchEnv:
         return self._m()[1].xquat[self._body_id(name)].copy()
 
     def _set_free_joint(self, name, pos, quat):
+        self._scene_version += 1                      # invalidates the cached camera images
         m, d = self._m()
         j = m.body_jntadr[self._body_id(name)]
         a, v = m.jnt_qposadr[j], m.jnt_dofadr[j]

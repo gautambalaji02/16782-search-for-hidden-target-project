@@ -90,6 +90,7 @@ TABLE_POINT_TOL = 0.008             # m, a non-object depth pixel within this of
 WRIST_CAMERA = "robot0_eye_in_hand"
 SIDE_CAMERA = "agentview"           # LIBERO's view from the far side of the table, facing the robot
 WRIST_RES = (256, 256)              # (height, width)
+WRIST_FOVY = 45                     # deg, vertical field of view of the wrist camera (None: LIBERO's 75)
 SIDE_RES = (256, 256)
 
 # --- Simulation ---
